@@ -8,6 +8,7 @@ export interface CompanyProfile {
   id: string
   name: string
   address: string
+  contact?: string
   npwp?: string
   logoDataUrl?: string
   bankAccount: {

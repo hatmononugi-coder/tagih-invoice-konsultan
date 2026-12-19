@@ -142,73 +142,19 @@
   min-height: 32px;
   font-size: 12px;
 }
+.live .paper-stack {
+  background: none;
+  padding: 0;
+  gap: 16px;
+}
 .live .paper {
   background: white;
-  aspect-ratio: 210/297;
-  padding: 7%;
-  box-shadow: 0 3px 12px #142c5414;
-  font-size: 2.18cqw;
-  line-height: 1.6;
-}
-.live .paper h2 {
-  font-size: 2.8cqw;
-  letter-spacing: -0.05cqw;
-}
-.live .paper .letter h2 {
-  font-size: 3.3cqw;
-}
-.paper .letter .text-right h2 {
-  color: #2458de;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.live .paper .letter .text-right h2 {
-  font-size: 4.2cqw;
-}
-.live .paper .letter {
-  padding-bottom: 3cqw;
-  margin-bottom: 4cqw;
-  gap: 3cqw;
-}
-.live .paper table {
-  font-size: 2.25cqw;
-  margin: 4cqw 0;
-}
-.paper table th {
-  font-size: inherit;
-}
-.live .paper th,
-.live .paper td {
-  padding: 1.65cqw 1cqw;
-}
-.paper table thead th {
-  background: #e7efff;
-  color: #214bab;
-}
-.live .paper .summary {
-  font-size: 2.35cqw;
-  width: 62%;
-  padding: 2cqw 3cqw;
-  margin: 3cqw 0 3cqw auto;
-}
-.live .summary > div {
-  gap: 1cqw;
-}
-.live .summary .sum-final {
-  font-size: 2.4cqw;
-}
-.live .summary small {
-  font-size: 2cqw;
-}
-.live .signature {
-  padding-top: 6cqw;
-  gap: 2cqw;
-}
-.live .signature p.mt-16 {
-  margin-top: 10cqw;
-}
-.live .paper h3 {
-  font-size: 2.6cqw;
+  aspect-ratio: 210 / 297;
+  padding: 6% 6.5%;
+  box-shadow: 0 4px 16px #142c5416;
+  border-radius: 3px;
+  font-size: 1.85cqw;
+  line-height: 1.5;
 }
 @media screen and (min-width: 981px) and (max-width: 1199px) {
   .app:not(.collapsed):has(.generator:not([hidden])) {
@@ -309,7 +255,7 @@
 @media print {
   body:not(:has(dialog[open]))
     .app:has(.generator)
-    :is(aside, .top, .toast, .generator .page-heading, .generator form, .live-head) {
+    :is(aside, .top, .toast, .backdrop, .generator .page-heading, .generator form, .live-head) {
     display: none !important;
   }
   .app .main,
@@ -329,32 +275,17 @@
     position: static;
     container-type: normal;
   }
+  .live .paper-stack {
+    display: block;
+    gap: 0;
+    padding: 0;
+  }
   .live .paper {
     aspect-ratio: auto;
     padding: 0;
     box-shadow: none;
-    font-size: 10pt;
-  }
-  .live .paper table,
-  .live .paper .summary,
-  .live .summary small {
-    font-size: 9pt;
-  }
-  .live .paper h2,
-  .live .paper .letter h2,
-  .live .paper .sum-final,
-  .live .paper h3 {
-    font-size: 12pt;
-  }
-  .live .paper .letter .text-right h2 {
-    font-size: 18pt;
-  }
-  .live .paper td,
-  .live .paper th {
-    padding: 2mm;
-  }
-  .live .paper .summary {
-    margin: 5mm 0 5mm auto;
-    padding: 2mm;
+    border-radius: 0;
+    font-size: 9.5pt;
+    background: #fff;
   }
 }

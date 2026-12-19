@@ -27,6 +27,9 @@ import {
   Check,
   Menu,
   Download,
+  Upload,
+  Image as ImageIcon,
+  Trash2,
 } from 'lucide-react'
 import { Dashboard, InvoiceTable } from './Dashboard'
 import { Editor, Modal, Preview } from './Invoice'
@@ -43,10 +46,13 @@ import {
   lastMonths,
   statuses,
   templates,
+  validateWorkspaceImport,
   type Row,
   type Workspace,
   type Bill,
+  type Job,
 } from './workspace'
+import type { PersonnelItem, UnitPriceItem } from './types/invoice'
 
 const nav = [
   ['Dasbor', LayoutDashboard, 'Ringkasan aktivitas penagihan Anda.'],
@@ -62,6 +68,540 @@ function read(demo: boolean): Workspace {
   const stored = localStorage.getItem(key + demo)
   return stored ? JSON.parse(stored) : demo ? demoSpace() : emptySpace()
 }
+const MAX_LOGO_BYTES = 500 * 1024
+const ALLOWED_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp']
+
+function CompanySettingsForm({
+  company,
+  demo,
+  space,
+  onSave,
+  onImport,
+  onSwitch,
+}: {
+  company: Workspace['company']
+  demo: boolean
+  space: Workspace
+  onSave: (company: Workspace['company']) => void
+  onImport: (next: Workspace) => void
+  onSwitch: () => void
+}) {
+  const [logoDataUrl, setLogoDataUrl] = useState(company.logoDataUrl ?? '')
+  const [logoError, setLogoError] = useState('')
+  const [importError, setImportError] = useState('')
+  const fileRef = useRef<HTMLInputElement>(null)
+  const importRef = useRef<HTMLInputElement>(null)
+
+  function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result ?? ''))
+        const valid = validateWorkspaceImport(parsed)
+        setImportError('')
+        onImport(valid)
+      } catch (err) {
+        setImportError(err instanceof Error ? err.message : 'Berkas JSON tidak valid.')
+      }
+    }
+    reader.onerror = () => {
+      setImportError('Gagal membaca berkas cadangan JSON.')
+    }
+    reader.readAsText(file)
+    e.target.value = ''
+  }
+
+  function handleLogoChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    if (!ALLOWED_LOGO_TYPES.includes(file.type)) {
+      setLogoError('Format logo harus PNG, JPG, atau WebP.')
+      e.target.value = ''
+      return
+    }
+    if (file.size > MAX_LOGO_BYTES) {
+      setLogoError('Ukuran file logo maksimal 500 KB agar penyimpanan tetap ringan.')
+      e.target.value = ''
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      setLogoDataUrl(String(reader.result || ''))
+      setLogoError('')
+    }
+    reader.onerror = () => {
+      setLogoError('Gagal membaca file logo. Silakan coba pilih file lain.')
+    }
+    reader.readAsDataURL(file)
+    e.target.value = ''
+  }
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        const data = new FormData(e.currentTarget)
+        const v = (name: string) => String(data.get(name) ?? '').trim()
+        onSave({
+          ...company,
+          name: v('companyName'),
+          contact: v('contact') || undefined,
+          address: v('address'),
+          npwp: v('npwp') || undefined,
+          logoDataUrl: logoDataUrl || undefined,
+          defaultSignatory: { name: v('signatoryName'), position: v('signatoryPosition') },
+          bankAccount: {
+            bankName: v('bankName'),
+            accountNumber: v('accountNumber'),
+            accountHolder: v('accountHolder'),
+          },
+        })
+      }}
+    >
+      <div className="pad fields two">
+        <div className="logo-upload span-all">
+          <div className="logo-preview-box">
+            {logoDataUrl ? (
+              <img src={logoDataUrl} alt="Pratinjau logo perusahaan" />
+            ) : (
+              <ImageIcon size={24} aria-hidden />
+            )}
+          </div>
+          <div className="logo-controls">
+            <span className="logo-title">Logo kop surat</span>
+            <div className="logo-actions">
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                hidden
+                onChange={handleLogoChange}
+              />
+              <button type="button" className="btn" onClick={() => fileRef.current?.click()}>
+                <Upload size={15} />
+                {logoDataUrl ? 'Ganti Logo' : 'Unggah Logo'}
+              </button>
+              {logoDataUrl && (
+                <button
+                  type="button"
+                  className="btn btn-danger-ghost"
+                  onClick={() => {
+                    setLogoDataUrl('')
+                    setLogoError('')
+                  }}
+                >
+                  <Trash2 size={15} />
+                  Hapus Logo
+                </button>
+              )}
+            </div>
+            <small className="logo-hint">
+              Format PNG, JPG, atau WebP · Maks. 500 KB (disarankan latar transparan).
+            </small>
+            {logoError && (
+              <span role="alert" className="logo-error">
+                {logoError}
+              </span>
+            )}
+          </div>
+        </div>
+        <label>
+          Nama usaha / PT / CV
+          <input name="companyName" defaultValue={company.name} required />
+        </label>
+        <label>
+          Kontak (Telp / Email)
+          <input
+            name="contact"
+            defaultValue={company.contact ?? ''}
+            placeholder="(022) 720-1234 · email@perusahaan.co.id"
+          />
+        </label>
+        <label className="span-all">
+          Alamat
+          <input name="address" defaultValue={company.address} />
+        </label>
+        <label>
+          NPWP
+          <input
+            name="npwp"
+            defaultValue={company.npwp ?? ''}
+            placeholder="00.000.000.0-000.000"
+          />
+        </label>
+        <label>
+          Penanda tangan
+          <input name="signatoryName" defaultValue={company.defaultSignatory.name} />
+        </label>
+        <label>
+          Jabatan
+          <input name="signatoryPosition" defaultValue={company.defaultSignatory.position} />
+        </label>
+        <label>
+          Nama Bank
+          <input name="bankName" defaultValue={company.bankAccount.bankName} />
+        </label>
+        <label>
+          Nomor Rekening
+          <input name="accountNumber" defaultValue={company.bankAccount.accountNumber} />
+        </label>
+        <label>
+          Pemilik Rekening
+          <input name="accountHolder" defaultValue={company.bankAccount.accountHolder} />
+        </label>
+        <div className="settings-utils span-all">
+          <button type="button" className="link" onClick={onSwitch}>
+            {demo ? 'Gunakan data sendiri' : 'Buka mode demo'}
+          </button>
+          <div className="settings-backup">
+            <input
+              ref={importRef}
+              type="file"
+              accept="application/json,.json"
+              hidden
+              onChange={handleImportFile}
+            />
+            <button type="button" className="link" onClick={() => importRef.current?.click()}>
+              <Upload size={16} />
+              Impor JSON
+            </button>
+            <a
+              className="link"
+              href={'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(space))}
+              download="tagih-backup.json"
+            >
+              <Download size={16} />
+              Ekspor JSON
+            </a>
+          </div>
+        </div>
+        {importError && (
+          <span role="alert" className="span-all">
+            {importError}
+          </span>
+        )}
+      </div>
+      <footer>
+        <button className="btn primary">Simpan</button>
+      </footer>
+    </form>
+  )
+}
+
+function ProjectForm({
+  job,
+  customers,
+  onSave,
+}: {
+  job?: Job
+  customers: Workspace['customers']
+  onSave: (next: Job) => void
+}) {
+  const [tpl, setTpl] = useState<Job['template']>(job?.template ?? 'Konsultan Pengawas')
+  const [personnel, setPersonnel] = useState<PersonnelItem[]>(() =>
+    job?.defaultPersonnel ? structuredClone(job.defaultPersonnel) : [],
+  )
+  const [nonPersonnel, setNonPersonnel] = useState<UnitPriceItem[]>(() =>
+    job?.defaultNonPersonnel ? structuredClone(job.defaultNonPersonnel) : [],
+  )
+  const [workItems, setWorkItems] = useState<UnitPriceItem[]>(() =>
+    job?.defaultWorkItems ? structuredClone(job.defaultWorkItems) : [],
+  )
+
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault()
+        const form = new FormData(e.currentTarget)
+        const v = (s: string) => String(form.get(s) ?? '').trim()
+        const name = v('name')
+        if (!name) return
+        const rawValue = v('contractValue')
+        const contractValue = rawValue ? Math.max(0, Math.round(Number(rawValue))) : undefined
+        const next: Job = {
+          id: job?.id ?? crypto.randomUUID(),
+          name,
+          template: tpl,
+          customer: v('customer'),
+          contract: v('contract'),
+          location: v('location') || undefined,
+          contractDate: v('contractDate') || undefined,
+          contractValue: Number.isSafeInteger(contractValue) ? contractValue : undefined,
+        }
+        if (tpl === 'Konsultan Pengawas') {
+          next.defaultPersonnel = personnel.filter((p) => p.position.trim() || p.name.trim())
+          next.defaultNonPersonnel = nonPersonnel.filter((item) => item.description.trim())
+        } else {
+          next.defaultWorkItems = workItems.filter((item) => item.description.trim())
+        }
+        onSave(next)
+      }}
+    >
+      <div className="pad fields two">
+        <label className="span-all">
+          Nama paket proyek
+          <input name="name" required defaultValue={job?.name ?? ''} />
+        </label>
+        <label>
+          Templat
+          <select value={tpl} onChange={(e) => setTpl(e.target.value as Job['template'])}>
+            <option>Konsultan Pengawas</option>
+            <option>Konstruksi</option>
+          </select>
+        </label>
+        <label>
+          Pelanggan / Klien / PPK
+          <input
+            name="customer"
+            required
+            list="project-clients"
+            defaultValue={job?.customer ?? ''}
+          />
+          <datalist id="project-clients">
+            {customers.map((c) => (
+              <option key={c.id} value={c.name} />
+            ))}
+          </datalist>
+        </label>
+        <label>
+          Lokasi proyek
+          <input
+            name="location"
+            placeholder="Kota / Kabupaten"
+            defaultValue={job?.location ?? ''}
+          />
+        </label>
+        <label>
+          Nomor kontrak / SPK
+          <input name="contract" defaultValue={job?.contract ?? ''} />
+        </label>
+        <label>
+          Tanggal kontrak
+          <input name="contractDate" type="date" defaultValue={job?.contractDate ?? ''} />
+        </label>
+        <label>
+          Nilai kontrak (Rp)
+          <input
+            name="contractValue"
+            type="number"
+            min="0"
+            max={Number.MAX_SAFE_INTEGER}
+            defaultValue={job?.contractValue ?? ''}
+          />
+        </label>
+
+        <div className="modal-defaults span-all">
+          <p className="modal-subhead">
+            Item bawaan proyek <small>(opsional — otomatis disalin saat membuat invoice baru)</small>
+          </p>
+          {tpl === 'Konsultan Pengawas' ? (
+            <>
+              <span className="modal-label">Biaya langsung personel</span>
+              {personnel.map((p, i) => {
+                const update = (patch: Partial<PersonnelItem>) =>
+                  setPersonnel(personnel.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+                return (
+                  <div className="line people modal-line" key={i}>
+                    <label>
+                      Jabatan
+                      <input
+                        value={p.position}
+                        onChange={(e) => update({ position: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Nama
+                      <input value={p.name} onChange={(e) => update({ name: e.target.value })} />
+                    </label>
+                    <label>
+                      Org
+                      <input
+                        type="number"
+                        min="1"
+                        value={p.headcount || ''}
+                        onChange={(e) => update({ headcount: +e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      OB
+                      <input
+                        inputMode="decimal"
+                        value={p.volumeOB}
+                        onChange={(e) => update({ volumeOB: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Tarif / OB (Rp)
+                      <input
+                        type="number"
+                        min="0"
+                        value={p.billingRate || ''}
+                        onChange={(e) => update({ billingRate: +e.target.value })}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="icon"
+                      aria-label="Hapus personel bawaan"
+                      onClick={() => setPersonnel(personnel.filter((_, j) => j !== i))}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                )
+              })}
+              <button
+                type="button"
+                className="link"
+                onClick={() =>
+                  setPersonnel([
+                    ...personnel,
+                    { position: '', name: '', headcount: 1, volumeOB: '1', billingRate: 0 },
+                  ])
+                }
+              >
+                <Plus size={15} />
+                Tambah personel bawaan
+              </button>
+
+              <span className="modal-label">Biaya langsung non-personel</span>
+              {nonPersonnel.map((item, i) => {
+                const update = (patch: Partial<UnitPriceItem>) =>
+                  setNonPersonnel(nonPersonnel.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+                return (
+                  <div className="line modal-line" key={i}>
+                    <label>
+                      Uraian
+                      <input
+                        value={item.description}
+                        onChange={(e) => update({ description: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Volume
+                      <input
+                        inputMode="decimal"
+                        value={item.volume}
+                        onChange={(e) => update({ volume: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Satuan
+                      <input
+                        value={item.unit}
+                        onChange={(e) => update({ unit: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Harga satuan (Rp)
+                      <input
+                        type="number"
+                        min="0"
+                        value={item.unitPrice || ''}
+                        onChange={(e) => update({ unitPrice: +e.target.value })}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="icon"
+                      aria-label="Hapus non-personel bawaan"
+                      onClick={() => setNonPersonnel(nonPersonnel.filter((_, j) => j !== i))}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                )
+              })}
+              <button
+                type="button"
+                className="link"
+                onClick={() =>
+                  setNonPersonnel([
+                    ...nonPersonnel,
+                    { description: '', volume: '1', unit: 'unit', unitPrice: 0 },
+                  ])
+                }
+              >
+                <Plus size={15} />
+                Tambah non-personel bawaan
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="modal-label">Rincian pekerjaan bawaan</span>
+              {workItems.map((item, i) => {
+                const update = (patch: Partial<UnitPriceItem>) =>
+                  setWorkItems(workItems.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+                return (
+                  <div className="line modal-line" key={i}>
+                    <label>
+                      Uraian pekerjaan
+                      <input
+                        value={item.description}
+                        onChange={(e) => update({ description: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Volume
+                      <input
+                        inputMode="decimal"
+                        value={item.volume}
+                        onChange={(e) => update({ volume: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Satuan
+                      <input
+                        value={item.unit}
+                        onChange={(e) => update({ unit: e.target.value })}
+                      />
+                    </label>
+                    <label>
+                      Harga satuan (Rp)
+                      <input
+                        type="number"
+                        min="0"
+                        value={item.unitPrice || ''}
+                        onChange={(e) => update({ unitPrice: +e.target.value })}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="icon"
+                      aria-label="Hapus pekerjaan bawaan"
+                      onClick={() => setWorkItems(workItems.filter((_, j) => j !== i))}
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                )
+              })}
+              <button
+                type="button"
+                className="link"
+                onClick={() =>
+                  setWorkItems([
+                    ...workItems,
+                    { description: '', volume: '1', unit: 'm²', unitPrice: 0 },
+                  ])
+                }
+              >
+                <Plus size={15} />
+                Tambah pekerjaan bawaan
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      <footer>
+        <button className="btn primary">Simpan</button>
+      </footer>
+    </form>
+  )
+}
+
 function App() {
   const [demo, mode] = useState(
     () =>
@@ -203,26 +743,6 @@ function App() {
   const name = company.defaultSignatory.name || 'Pengguna'
   const records = page === 2 ? space.customers : page === 3 ? space.jobs : space.catalog
   const selected = records[record]
-  const profiles = [
-    company.name,
-    company.address,
-    company.npwp,
-    company.defaultSignatory.name,
-    company.defaultSignatory.position,
-    company.bankAccount.bankName,
-    company.bankAccount.accountNumber,
-    company.bankAccount.accountHolder,
-  ]
-  const profileLabels = [
-    'Nama usaha',
-    'Alamat',
-    'NPWP',
-    'Penanda tangan',
-    'Jabatan',
-    'Bank',
-    'Nomor rekening',
-    'Pemilik rekening',
-  ]
   const brand = (
     <button className="brand" aria-label="Tagih" onClick={() => navigate(-1)}>
       <svg viewBox="0 0 40 40" width="37" height="37" fill="none">
@@ -293,7 +813,11 @@ function App() {
           )}
           <button className="business" onClick={() => navigate(5)}>
             <span className="avatar">
-              <Building2 size={18} />
+              {company.logoDataUrl ? (
+                <img src={company.logoDataUrl} alt="" className="biz-logo" />
+              ) : (
+                <Building2 size={18} />
+              )}
             </span>
             <span>{company.name || 'Profil usaha'}</span>
             <ChevronRight size={16} />
@@ -451,8 +975,12 @@ function App() {
                         {'kind' in r
                           ? r.kind + ' · ' + money(r.unitPrice) + ' / ' + r.unit
                           : 'template' in r
-                            ? r.template + ' · ' + r.customer + ' · ' + r.contract
-                            : r.contact || r.address}
+                            ? [r.template, r.customer, r.contract, r.location]
+                                .filter(Boolean)
+                                .join(' · ')
+                            : [r.contact, r.address, r.npwp ? 'NPWP ' + r.npwp : '']
+                                .filter(Boolean)
+                                .join(' · ')}
                       </small>
                     </span>
                     <Pencil size={16} />
@@ -565,168 +1093,132 @@ function App() {
       )}
       {popup === 'Pengaturan' && (
         <Modal title="Pengaturan usaha" close={close}>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              const data = new FormData(e.currentTarget),
-                v = (n: number) => String(data.get(String(n))).trim()
-              commit({
-                ...space,
-                company: {
-                  ...company,
-                  name: v(0),
-                  address: v(1),
-                  npwp: v(2),
-                  defaultSignatory: { name: v(3), position: v(4) },
-                  bankAccount: { bankName: v(5), accountNumber: v(6), accountHolder: v(7) },
-                },
-              })
-            }}
-          >
-            <div className="pad fields two">
-              {profiles.map((v, i) => (
-                <label key={i}>
-                  {profileLabels[i]}
-                  <input name={String(i)} defaultValue={v} required={i === 0} />
-                </label>
-              ))}
-              <button type="button" className="link" onClick={() => show('switch')}>
-                {demo ? 'Gunakan data sendiri' : 'Buka mode demo'}
-              </button>
-              <a
-                className="link"
-                href={'data:application/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(space))}
-                download="tagih-backup.json"
-              >
-                <Download size={16} />
-                Ekspor JSON
-              </a>
-            </div>
-            <footer>
-              <button className="btn primary">Simpan</button>
-            </footer>
-          </form>
+          <CompanySettingsForm
+            company={company}
+            demo={demo}
+            space={space}
+            onSwitch={() => show('switch')}
+            onImport={(next) => commit(next, 'Cadangan berhasil diimpor')}
+            onSave={(nextCompany) => commit({ ...space, company: nextCompany })}
+          />
         </Modal>
       )}
       {popup === 'record' && (
-        <Modal title={(selected ? 'Edit ' : 'Tambah ') + nav[page]![0]} close={close}>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              const form = new FormData(e.currentTarget),
-                v = (s: string) => String(form.get(s)).trim()
-              const id = selected?.id ?? crypto.randomUUID(),
-                name = v('name')
-              if (!name) return
-              if (page === 2)
+        <Modal wide={page === 3} title={(selected ? 'Edit ' : 'Tambah ') + nav[page]![0]} close={close}>
+          {page === 3 ? (
+            <ProjectForm
+              job={space.jobs[record]}
+              customers={space.customers}
+              onSave={(nextJob) =>
                 commit({
                   ...space,
-                  customers: [
-                    { id, name, contact: v('contact'), address: v('address') },
-                    ...space.customers.filter((c) => c.id !== id),
-                  ],
+                  jobs: [nextJob, ...space.jobs.filter((j) => j.id !== nextJob.id)],
                 })
-              if (page === 3)
-                commit({
-                  ...space,
-                  jobs: [
-                    {
-                      id,
-                      name,
-                      template: v('template') as 'Konstruksi' | 'Konsultan Pengawas',
-                      contract: v('contract'),
-                      customer: v('customer'),
-                    },
-                    ...space.jobs.filter((j) => j.id !== id),
-                  ],
-                })
-              if (page === 4)
-                commit({
-                  ...space,
-                  catalog: [
-                    {
-                      id,
-                      description: name,
-                      kind: v('kind') as 'Barang' | 'Jasa',
-                      unit: v('unit'),
-                      unitPrice: +v('price'),
-                    },
-                    ...space.catalog.filter((c) => c.id !== id),
-                  ],
-                })
-            }}
-          >
-            <div className="pad fields one">
-              <label>
-                Nama
-                <input
-                  required
-                  name="name"
-                  defaultValue={
-                    selected && 'name' in selected ? selected.name : space.catalog[record]?.description
-                  }
-                />
-              </label>
-              {page === 2 ? (
-                <>
-                  <label>
-                    Kontak
-                    <input name="contact" defaultValue={space.customers[record]?.contact} />
-                  </label>
-                  <label>
-                    Alamat
-                    <input name="address" defaultValue={space.customers[record]?.address} />
-                  </label>
-                </>
-              ) : page === 3 ? (
-                <>
-                  <label>
-                    Templat
-                    <select name="template" defaultValue={space.jobs[record]?.template}>
-                      <option>Konstruksi</option>
-                      <option>Konsultan Pengawas</option>
-                    </select>
-                  </label>
-                  <label>
-                    Pelanggan
-                    <input name="customer" required defaultValue={space.jobs[record]?.customer} />
-                  </label>
-                  <label>
-                    Nomor kontrak
-                    <input name="contract" defaultValue={space.jobs[record]?.contract} />
-                  </label>
-                </>
-              ) : (
-                <>
-                  <label>
-                    Jenis
-                    <select name="kind" defaultValue={space.catalog[record]?.kind}>
-                      <option>Barang</option>
-                      <option>Jasa</option>
-                    </select>
-                  </label>
-                  <label>
-                    Satuan
-                    <input required name="unit" defaultValue={space.catalog[record]?.unit} />
-                  </label>
-                  <label>
-                    Harga satuan (Rp)
-                    <input
-                      name="price"
-                      required
-                      type="number"
-                      min="0"
-                      max={Number.MAX_SAFE_INTEGER}
-                      defaultValue={space.catalog[record]?.unitPrice}
-                    />
-                  </label>
-                </>
-              )}
-            </div>
-            <footer>
-              <button className="btn primary">Simpan</button>
-            </footer>
-          </form>
+              }
+            />
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                const form = new FormData(e.currentTarget),
+                  v = (s: string) => String(form.get(s) ?? '').trim()
+                const id = selected?.id ?? crypto.randomUUID(),
+                  name = v('name')
+                if (!name) return
+                if (page === 2)
+                  commit({
+                    ...space,
+                    customers: [
+                      {
+                        id,
+                        name,
+                        contact: v('contact') || undefined,
+                        address: v('address') || undefined,
+                        npwp: v('npwp') || undefined,
+                      },
+                      ...space.customers.filter((c) => c.id !== id),
+                    ],
+                  })
+                if (page === 4)
+                  commit({
+                    ...space,
+                    catalog: [
+                      {
+                        id,
+                        description: name,
+                        kind: v('kind') as 'Barang' | 'Jasa',
+                        unit: v('unit'),
+                        unitPrice: +v('price'),
+                      },
+                      ...space.catalog.filter((c) => c.id !== id),
+                    ],
+                  })
+              }}
+            >
+              <div className="pad fields one">
+                <label>
+                  Nama
+                  <input
+                    required
+                    name="name"
+                    defaultValue={
+                      selected && 'name' in selected
+                        ? selected.name
+                        : space.catalog[record]?.description
+                    }
+                  />
+                </label>
+                {page === 2 ? (
+                  <>
+                    <label>
+                      Kontak
+                      <input name="contact" defaultValue={space.customers[record]?.contact} />
+                    </label>
+                    <label>
+                      Alamat
+                      <input name="address" defaultValue={space.customers[record]?.address} />
+                    </label>
+                    <label>
+                      NPWP
+                      <input
+                        name="npwp"
+                        placeholder="00.000.000.0-000.000"
+                        defaultValue={space.customers[record]?.npwp ?? ''}
+                      />
+                    </label>
+                  </>
+                ) : (
+                  <>
+                    <label>
+                      Jenis
+                      <select name="kind" defaultValue={space.catalog[record]?.kind}>
+                        <option>Barang</option>
+                        <option>Jasa</option>
+                      </select>
+                    </label>
+                    <label>
+                      Satuan
+                      <input required name="unit" defaultValue={space.catalog[record]?.unit} />
+                    </label>
+                    <label>
+                      Harga satuan (Rp)
+                      <input
+                        name="price"
+                        required
+                        type="number"
+                        min="0"
+                        max={Number.MAX_SAFE_INTEGER}
+                        defaultValue={space.catalog[record]?.unitPrice}
+                      />
+                    </label>
+                  </>
+                )}
+              </div>
+              <footer>
+                <button className="btn primary">Simpan</button>
+              </footer>
+            </form>
+          )}
         </Modal>
       )}
       {notice && (

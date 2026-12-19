@@ -15,7 +15,16 @@ import {
   HardHat,
   SlidersHorizontal,
 } from 'lucide-react'
-import { type Bill, type Workspace, fresh, templates, formatDate, money } from './workspace'
+import {
+  type Bill,
+  type Workspace,
+  fresh,
+  templates,
+  formatLongDate,
+  formatPeriodLabel,
+  capitalize,
+  money,
+} from './workspace'
 import { calculateBilling } from './utils/billing'
 import { terbilang } from './utils/terbilang'
 import type { BillingResult, InvoiceStatus, UnitPriceItem } from './types/invoice'
@@ -76,9 +85,6 @@ function Summary({ r }: { r: BillingResult }) {
       </div>
       <div>
         PPN <b>{money(r.ppnAmount)}</b>
-      </div>
-      <div>
-        Total bruto <b>{money(r.grossTotal)}</b>
       </div>
       {r.advancePayment > 0 && (
         <div>
@@ -308,10 +314,37 @@ export function Editor({
                         const job = space.jobs.find(
                           (j) => j.name === e.target.value && j.template === b.template,
                         )
-                        patch({
-                          project: e.target.value,
-                          ...(job ? { contract: job.contract, customer: job.customer } : {}),
-                        })
+                        if (job && e.target.value !== b.project) {
+                          if (b.template === 'Konsultan Pengawas') {
+                            patch({
+                              project: e.target.value,
+                              projectId: job.id,
+                              contract: job.contract,
+                              customer: job.customer,
+                              ...(job.defaultPersonnel?.length
+                                ? { personnel: structuredClone(job.defaultPersonnel) }
+                                : {}),
+                              ...(job.defaultNonPersonnel?.length
+                                ? { nonPersonnel: structuredClone(job.defaultNonPersonnel) }
+                                : {}),
+                            })
+                          } else if (b.template === 'Konstruksi') {
+                            patch({
+                              project: e.target.value,
+                              projectId: job.id,
+                              contract: job.contract,
+                              customer: job.customer,
+                              ...(job.defaultWorkItems?.length
+                                ? { items: structuredClone(job.defaultWorkItems) }
+                                : {}),
+                            })
+                          }
+                        } else {
+                          patch({
+                            project: e.target.value,
+                            ...(job ? { contract: job.contract, customer: job.customer, projectId: job.id } : {}),
+                          })
+                        }
                       }}
                     />
                   </label>
@@ -656,10 +689,11 @@ export function Editor({
               <option>Tagihan</option>
               <option>Kwitansi</option>
               {!general && <option>Lampiran</option>}
+              <option>Semua Dokumen</option>
             </select>
           </div>
           {result ? (
-            <Paper b={b} r={result} space={space} doc={doc} />
+            <DocumentSheets b={b} r={result} space={space} doc={doc} />
           ) : (
             <div className="empty" role="alert">
               {invalid}
@@ -690,6 +724,7 @@ export function Preview({
           <option>Tagihan</option>
           <option>Kwitansi</option>
           {b.template !== 'Umum' && <option>Lampiran</option>}
+          <option>Semua Dokumen</option>
         </select>
         <button className="btn" onClick={edit}>
           <Pencil size={15} />
@@ -700,136 +735,595 @@ export function Preview({
           Cetak / PDF
         </button>
       </div>
-      <Paper b={b} space={space} r={calculateBilling(b)} doc={doc} />
+      <DocumentSheets b={b} space={space} r={calculateBilling(b)} doc={doc} />
     </Modal>
   )
 }
+
+function DocumentSheets({
+  b,
+  space,
+  r,
+  doc,
+}: {
+  b: Bill
+  space: Workspace
+  r: BillingResult
+  doc: string
+}) {
+  if (doc !== 'Semua Dokumen') return <Paper b={b} space={space} r={r} doc={doc} />
+  const docs = b.template === 'Umum' ? ['Tagihan', 'Kwitansi'] : ['Tagihan', 'Kwitansi', 'Lampiran']
+  return (
+    <div className="paper-stack">
+      {docs.map((name) => (
+        <Paper key={name} b={b} space={space} r={r} doc={name} />
+      ))}
+    </div>
+  )
+}
+
 function Paper({ b, space, r, doc }: { b: Bill; space: Workspace; r: BillingResult; doc: string }) {
   const c = space.company
+  const customerInfo = space.customers.find((x) => x.name === b.customer)
+  const jobInfo =
+    b.template !== 'Umum'
+      ? space.jobs.find(
+          (j) =>
+            (b.projectId && j.id === b.projectId) ||
+            (j.name === b.project && j.template === b.template),
+        )
+      : undefined
   const sup = b.template === 'Konsultan Pengawas'
+  const general = b.template === 'Umum'
   const lines = sup ? b.nonPersonnel : b.items
-  const receipt = doc === 'Kwitansi',
-    detail = doc === 'Lampiran'
+  const receipt = doc === 'Kwitansi'
+  const detail = doc === 'Lampiran'
+  const docNumber = receipt ? b.receiptNumber || 'KWT/' + b.invoiceNumber : b.invoiceNumber
+  const docTitle = receipt
+    ? 'KWITANSI PEMBAYARAN'
+    : detail
+      ? sup
+        ? 'LAMPIRAN RINCIAN BIAYA SUPERVISI'
+        : 'LAMPIRAN RINCIAN PEKERJAAN'
+      : general
+        ? b.documentType.toUpperCase()
+        : 'INVOICE TAGIHAN'
+  const docSubtitle = receipt
+    ? 'Bukti Penerimaan Pembayaran Resmi'
+    : general
+      ? 'Tagihan Barang & Jasa'
+      : sup
+        ? 'Jasa Konsultansi Pengawasan'
+        : 'Pekerjaan Konstruksi'
+  const hasLogo = Boolean(c.logoDataUrl)
+  const ppnLabel = b.ppnRate?.trim() || '11'
+  const pphRate = (sup && b.pphFinal?.rate?.trim()) || '3,5'
+  const bappNumber = b.template !== 'Umum' ? b.bappNumber : undefined
+  const longDate = formatLongDate(b.date)
+  const longDueDate = formatLongDate(b.dueDate)
+  const periodLabel = b.template !== 'Umum' ? formatPeriodLabel(b.period) : ''
+
   return (
     <article className="paper">
-      <div className="letter">
-        <div>
-          <h2>{c.name || 'Nama usaha'}</h2>
-          {c.address}
-          {c.npwp && <p>NPWP {c.npwp}</p>}
+      <header className={'doc-kop ' + (hasLogo ? 'has-logo' : '')}>
+        {hasLogo && (
+          <div className="doc-logo">
+            <img src={c.logoDataUrl} alt={c.name || 'Logo Perusahaan'} />
+          </div>
+        )}
+        <div className={'doc-company ' + (hasLogo ? 'text-right' : '')}>
+          <h2>{c.name || 'Nama Perusahaan / Usaha'}</h2>
+          {c.address && <p>{c.address}</p>}
+          {c.contact && <p>{c.contact}</p>}
+          {c.npwp && <p className="doc-npwp">NPWP: {c.npwp}</p>}
         </div>
-        <div className="text-right">
-          <h2>
-            {receipt
-              ? 'Kwitansi'
-              : detail
-                ? 'Lampiran'
-                : b.template === 'Umum'
-                  ? b.documentType
-                  : 'Invoice Tagihan'}
-          </h2>
-          {receipt ? b.receiptNumber || 'KWT/' + b.invoiceNumber : b.invoiceNumber}
+      </header>
+      <div className="doc-kop-rule" aria-hidden />
+
+      <div className="doc-title-bar">
+        <div>
+          <h1>{docTitle}</h1>
+          <span className="doc-subtitle">{docSubtitle}</span>
+        </div>
+        <div className="doc-number">
+          <span>No. Dokumen</span>
+          <strong>{docNumber}</strong>
         </div>
       </div>
-      <div className="flex justify-between gap-4">
-        <div>
-          {receipt ? 'Diterima dari' : 'Kepada'}
-          <h2>{b.customer || 'Nama pelanggan'}</h2>
-          {b.project}
-          <p>{b.contract}</p>
-        </div>
-        <div className="text-right">
-          {b.date && formatDate(b.date)}
-          {!receipt && <p>Jatuh tempo {b.dueDate && formatDate(b.dueDate)}</p>}
-          {b.template !== 'Umum' && (
-            <p>
-              {b.period.type === 'Bulanan/MC' ? b.period.yearMonth : 'Termin ' + b.period.installment}{' '}
-              {b.bappNumber}
-            </p>
-          )}
-        </div>
-      </div>
+
       {receipt ? (
         <>
-          <h3>Pembayaran invoice {b.invoiceNumber}</h3>
-          <h2>{money(r.amountDue)}</h2>
-          <i>{terbilang(r.amountDue)}</i>
+          <div className="doc-receipt-card">
+            <div className="doc-receipt-row">
+              <span className="doc-receipt-label">Telah Terima Dari</span>
+              <span className="doc-receipt-colon">:</span>
+              <div className="doc-receipt-value doc-receipt-payer">
+                <strong>{b.customer || 'Nama Pelanggan'}</strong>
+                {customerInfo?.address && <small>{customerInfo.address}</small>}
+              </div>
+            </div>
+            <div className="doc-receipt-row">
+              <span className="doc-receipt-label">Uang Sejumlah</span>
+              <span className="doc-receipt-colon">:</span>
+              <div className="doc-receipt-value">
+                <div className="doc-receipt-words">{capitalize(terbilang(r.amountDue))}</div>
+              </div>
+            </div>
+            <div className="doc-receipt-row">
+              <span className="doc-receipt-label">Untuk Pembayaran</span>
+              <span className="doc-receipt-colon">:</span>
+              <div className="doc-receipt-value">
+                <p>
+                  Pembayaran Invoice No. <strong>{b.invoiceNumber}</strong>
+                  {b.template !== 'Umum' && b.project ? ` untuk paket pekerjaan ${b.project}` : ''}.
+                </p>
+                {b.template !== 'Umum' && (b.contract || periodLabel || b.bappNumber) && (
+                  <p className="doc-receipt-meta">
+                    {[
+                      b.contract ? `Kontrak/SPK: ${b.contract}` : '',
+                      periodLabel,
+                      b.bappNumber ? `BAPP/BAST: ${b.bappNumber}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="doc-footer doc-footer-receipt">
+            <div className="doc-receipt-amount-wrap">
+              <div className="doc-receipt-amount">
+                <span>JUMLAH</span>
+                <strong>{money(r.amountDue)}</strong>
+              </div>
+              {r.amountDue !== r.grossTotal && (
+                <p className="doc-note">
+                  Nilai pembayaran bersih setelah potongan uang muka / retensi.
+                </p>
+              )}
+            </div>
+            <div className="doc-sign-block">
+              <p className="doc-sign-date">{longDate || 'Tanggal dokumen'}</p>
+              <p className="doc-sign-org">{c.name || 'Hormat kami,'}</p>
+              <div className="doc-sign-space doc-sign-space-plain" />
+              <p className="doc-sign-name">{c.defaultSignatory.name || 'Penanda tangan'}</p>
+              <p className="doc-sign-role">{c.defaultSignatory.position || 'Direktur'}</p>
+            </div>
+          </div>
+        </>
+      ) : detail ? (
+        <>
+          <div className="doc-meta doc-meta-compact">
+            <div className="doc-recipient">
+              <span className="doc-eyebrow">IDENTITAS PROYEK</span>
+              <h3>{b.project || 'Nama Paket Pekerjaan'}</h3>
+              <p>Klien / PPK: {b.customer || '—'}</p>
+              {jobInfo?.location && <p>Lokasi: {jobInfo.location}</p>}
+              {b.contract && <p>No. Kontrak / SPK: {b.contract}</p>}
+            </div>
+            <table className="doc-info-table">
+              <tbody>
+                <tr>
+                  <td>No. Invoice</td>
+                  <td className="num">{b.invoiceNumber}</td>
+                </tr>
+                <tr>
+                  <td>Tanggal</td>
+                  <td className="num">{longDate || '—'}</td>
+                </tr>
+                {periodLabel && (
+                  <tr>
+                    <td>Periode / Termin</td>
+                    <td className="num">{periodLabel}</td>
+                  </tr>
+                )}
+                {bappNumber && (
+                  <tr>
+                    <td>No. BAPP / BAST</td>
+                    <td className="num">{bappNumber}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {sup ? (
+            <>
+              <div className="doc-section-title">Tabel 1 — Biaya Langsung Personel</div>
+              <table className="doc-table">
+                <thead>
+                  <tr>
+                    <th className="col-no">No</th>
+                    <th>Jabatan</th>
+                    <th>Nama Personel</th>
+                    <th className="num">Org</th>
+                    <th className="num">Vol (OB)</th>
+                    <th className="num">Billing Rate (Rp)</th>
+                    <th className="num">Jumlah Biaya (Rp)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {b.personnel.length ? (
+                    b.personnel.map((p, i) => (
+                      <tr key={i}>
+                        <td className="col-no">{i + 1}</td>
+                        <td>{p.position || '—'}</td>
+                        <td>{p.name || '—'}</td>
+                        <td className="num">{p.headcount}</td>
+                        <td className="num">{p.volumeOB}</td>
+                        <td className="num">{money(p.billingRate)}</td>
+                        <td className="num">{money(r.personnelAmounts[i]!)}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={7} className="doc-empty-cell">
+                        Tidak ada rincian biaya personel.
+                      </td>
+                    </tr>
+                  )}
+                  <tr className="doc-subtotal-row">
+                    <td colSpan={6} className="num">
+                      Subtotal Biaya Langsung Personel
+                    </td>
+                    <td className="num">{money(r.personnelSubtotal)}</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div className="doc-section-title">Tabel 2 — Biaya Langsung Non-Personel</div>
+              <table className="doc-table">
+                <thead>
+                  <tr>
+                    <th className="col-no">No</th>
+                    <th>Uraian</th>
+                    <th className="num">Volume</th>
+                    <th>Satuan</th>
+                    <th className="num">Harga Satuan (Rp)</th>
+                    <th className="num">Jumlah Biaya (Rp)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {b.nonPersonnel.length ? (
+                    b.nonPersonnel.map((l, i) => (
+                      <tr key={i}>
+                        <td className="col-no">{i + 1}</td>
+                        <td>{l.description || '—'}</td>
+                        <td className="num">{l.volume}</td>
+                        <td>{l.unit}</td>
+                        <td className="num">{money(l.unitPrice)}</td>
+                        <td className="num">{money(r.nonPersonnelAmounts[i]!)}</td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={6} className="doc-empty-cell">
+                        Tidak ada rincian biaya non-personel.
+                      </td>
+                    </tr>
+                  )}
+                  <tr className="doc-subtotal-row">
+                    <td colSpan={5} className="num">
+                      Subtotal Biaya Langsung Non-Personel
+                    </td>
+                    <td className="num">{money(r.nonPersonnelSubtotal)}</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <div className="doc-summary-grid doc-summary-attachment">
+                <div className="doc-totals">
+                  <div className="doc-total-row">
+                    <span>Subtotal Biaya Langsung Personel</span>
+                    <strong className="num">{money(r.personnelSubtotal)}</strong>
+                  </div>
+                  <div className="doc-total-row">
+                    <span>Subtotal Biaya Langsung Non-Personel</span>
+                    <strong className="num">{money(r.nonPersonnelSubtotal)}</strong>
+                  </div>
+                  <div className="doc-total-row doc-total-due">
+                    <span>Total Biaya Langsung (Subtotal Gabungan)</span>
+                    <strong className="num">{money(r.subtotal)}</strong>
+                  </div>
+                </div>
+              </div>
+            </>
+          ) : (
+            <table className="doc-table">
+              <thead>
+                <tr>
+                  <th className="col-no">No</th>
+                  <th>Uraian Pekerjaan</th>
+                  <th className="num">Volume</th>
+                  <th>Satuan</th>
+                  <th className="num">Harga Satuan Kontrak (Rp)</th>
+                  <th className="num">Jumlah Biaya (Rp)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lines.length ? (
+                  lines.map((l, i) => (
+                    <tr key={i}>
+                      <td className="col-no">{i + 1}</td>
+                      <td>{l.description || '—'}</td>
+                      <td className="num">{l.volume}</td>
+                      <td>{l.unit}</td>
+                      <td className="num">{money(l.unitPrice)}</td>
+                      <td className="num">{money(r.itemAmounts[i]!)}</td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={6} className="doc-empty-cell">
+                      Tidak ada rincian pekerjaan.
+                    </td>
+                  </tr>
+                )}
+                <tr className="doc-subtotal-row">
+                  <td colSpan={5} className="num">
+                    Subtotal Pekerjaan Periode Berjalan
+                  </td>
+                  <td className="num">{money(r.subtotal)}</td>
+                </tr>
+              </tbody>
+            </table>
+          )}
+
+          <div className="doc-footer doc-footer-end">
+            <div className="doc-sign-block">
+              <p className="doc-sign-date">{longDate || 'Tanggal dokumen'}</p>
+              <p className="doc-sign-org">Disahkan oleh, {c.name || ''}</p>
+              <div className="doc-sign-space doc-sign-space-plain" />
+              <p className="doc-sign-name">{c.defaultSignatory.name || 'Penanda tangan'}</p>
+              <p className="doc-sign-role">{c.defaultSignatory.position || 'Direktur'}</p>
+            </div>
+          </div>
         </>
       ) : (
         <>
-          <table>
+          <div className="doc-meta">
+            <div className="doc-recipient">
+              <span className="doc-eyebrow">KEPADA YTH.</span>
+              <h3>{b.customer || 'Nama Pelanggan'}</h3>
+              {customerInfo?.address && <p>{customerInfo.address}</p>}
+              {customerInfo?.contact && <p>{customerInfo.contact}</p>}
+              {customerInfo?.npwp && <p>NPWP: {customerInfo.npwp}</p>}
+              {b.template !== 'Umum' && (b.project || b.contract) && (
+                <div className="doc-project-tag">
+                  {b.project && (
+                    <p>
+                      <span>Paket Pekerjaan:</span> <strong>{b.project}</strong>
+                    </p>
+                  )}
+                  {jobInfo?.location && (
+                    <p>
+                      <span>Lokasi:</span> {jobInfo.location}
+                    </p>
+                  )}
+                  {b.contract && (
+                    <p>
+                      <span>No. Kontrak / SPK:</span> {b.contract}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+            <table className="doc-info-table">
+              <tbody>
+                <tr>
+                  <td>No. Dokumen</td>
+                  <td className="num">{b.invoiceNumber}</td>
+                </tr>
+                <tr>
+                  <td>Tanggal</td>
+                  <td className="num">{longDate || '—'}</td>
+                </tr>
+                <tr>
+                  <td>Jatuh Tempo</td>
+                  <td className="num">{longDueDate || '—'}</td>
+                </tr>
+                {periodLabel && (
+                  <tr>
+                    <td>Periode / Termin</td>
+                    <td className="num">{periodLabel}</td>
+                  </tr>
+                )}
+                {bappNumber && (
+                  <tr>
+                    <td>No. BAPP / BAST</td>
+                    <td className="num">{bappNumber}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <table className="doc-table">
             <thead>
               <tr>
+                <th className="col-no">No</th>
                 <th>Uraian</th>
-                <th>Volume</th>
-                <th>Harga satuan</th>
-                <th>Jumlah</th>
+                <th className="num col-vol">Volume</th>
+                <th className="num col-price">Harga Satuan</th>
+                <th className="num col-amount">Jumlah (Rp)</th>
               </tr>
             </thead>
             <tbody>
-              {sup &&
-                b.personnel.map((p, i) => (
+              {sup ? (
+                <>
+                  {b.personnel.length > 0 && (
+                    <>
+                      <tr className="doc-section-row">
+                        <td colSpan={5}>A. Biaya Langsung Personel</td>
+                      </tr>
+                      {b.personnel.map((p, i) => (
+                        <tr key={'p-' + i}>
+                          <td className="col-no">{i + 1}</td>
+                          <td>
+                            <strong>{p.position || 'Jabatan'}</strong>
+                            {p.name && <span className="doc-item-sub"> — {p.name}</span>}
+                          </td>
+                          <td className="num">
+                            {p.headcount} org × {p.volumeOB} OB
+                          </td>
+                          <td className="num">{money(p.billingRate)}</td>
+                          <td className="num">{money(r.personnelAmounts[i]!)}</td>
+                        </tr>
+                      ))}
+                      <tr className="doc-subtotal-row">
+                        <td colSpan={4} className="num">
+                          Subtotal Biaya Langsung Personel
+                        </td>
+                        <td className="num">{money(r.personnelSubtotal)}</td>
+                      </tr>
+                    </>
+                  )}
+                  {b.nonPersonnel.length > 0 && (
+                    <>
+                      <tr className="doc-section-row">
+                        <td colSpan={5}>B. Biaya Langsung Non-Personel</td>
+                      </tr>
+                      {b.nonPersonnel.map((l, i) => (
+                        <tr key={'np-' + i}>
+                          <td className="col-no">{i + 1}</td>
+                          <td>{l.description || 'Nama item'}</td>
+                          <td className="num">
+                            {l.volume} {l.unit}
+                          </td>
+                          <td className="num">{money(l.unitPrice)}</td>
+                          <td className="num">{money(r.nonPersonnelAmounts[i]!)}</td>
+                        </tr>
+                      ))}
+                      <tr className="doc-subtotal-row">
+                        <td colSpan={4} className="num">
+                          Subtotal Biaya Langsung Non-Personel
+                        </td>
+                        <td className="num">{money(r.nonPersonnelSubtotal)}</td>
+                      </tr>
+                    </>
+                  )}
+                  {!b.personnel.length && !b.nonPersonnel.length && (
+                    <tr>
+                      <td colSpan={5} className="doc-empty-cell">
+                        Belum ada rincian tagihan.
+                      </td>
+                    </tr>
+                  )}
+                </>
+              ) : lines.length > 0 ? (
+                lines.map((l, i) => (
                   <tr key={i}>
+                    <td className="col-no">{i + 1}</td>
                     <td>
-                      {p.position} · {p.name}
+                      {general && b.items[i]?.kind && (
+                        <span className="doc-kind-tag">{b.items[i]!.kind}</span>
+                      )}
+                      {l.description || 'Nama item'}
                     </td>
-                    <td>
-                      {p.headcount} × {p.volumeOB} OB
+                    <td className="num">
+                      {l.volume} {l.unit}
                     </td>
-                    <td>{money(p.billingRate)}</td>
-                    <td>{money(r.personnelAmounts[i]!)}</td>
+                    <td className="num">{money(l.unitPrice)}</td>
+                    <td className="num">{money(r.itemAmounts[i]!)}</td>
                   </tr>
-                ))}
-              {sup && (
+                ))
+              ) : (
                 <tr>
-                  <th colSpan={3}>Subtotal personel</th>
-                  <th>{money(r.personnelSubtotal)}</th>
-                </tr>
-              )}
-              {lines.map((l, i) => (
-                <tr key={i}>
-                  <td>{l.description || 'Nama item'}</td>
-                  <td>
-                    {l.volume} {l.unit}
+                  <td colSpan={5} className="doc-empty-cell">
+                    Belum ada rincian tagihan.
                   </td>
-                  <td>{money(l.unitPrice)}</td>
-                  <td>{money((sup ? r.nonPersonnelAmounts : r.itemAmounts)[i]!)}</td>
-                </tr>
-              ))}
-              {sup && (
-                <tr>
-                  <th colSpan={3}>Subtotal non-personel</th>
-                  <th>{money(r.nonPersonnelSubtotal)}</th>
                 </tr>
               )}
             </tbody>
           </table>
-          {detail ? (
-            <h3>Subtotal {money(r.subtotal)}</h3>
-          ) : (
-            <>
-              <Summary r={r} />
-              <p>
-                Terbilang bruto <i>{r.grossTotalInWords}</i>
+
+          <div className="doc-summary-grid">
+            <div className="doc-summary-side">
+              {r.pphFinalEstimate !== null && (
+                <div className="doc-pph-note">
+                  <strong>Catatan Pajak (Informatif)</strong>
+                  <p>
+                    Estimasi PPh Final Jasa Konsultansi Konstruksi ({pphRate}% × DPP):{' '}
+                    <strong className="num">{money(r.pphFinalEstimate)}</strong>. Catatan ini
+                    bersifat informatif dan tidak mengurangi Total Tagihan.
+                  </p>
+                </div>
+              )}
+            </div>
+            <div className="doc-totals">
+              <div className="doc-total-row">
+                <span>Subtotal</span>
+                <span className="num">{money(r.subtotal)}</span>
+              </div>
+              {r.discount > 0 && (
+                <div className="doc-total-row">
+                  <span>Diskon</span>
+                  <span className="num">− {money(r.discount)}</span>
+                </div>
+              )}
+              <div className="doc-total-row">
+                <span>Dasar Pengenaan Pajak (DPP)</span>
+                <span className="num">{money(r.dpp)}</span>
+              </div>
+              <div className="doc-total-row">
+                <span>PPN ({ppnLabel}%)</span>
+                <span className="num">{money(r.ppnAmount)}</span>
+              </div>
+              {r.advancePayment > 0 && (
+                <div className="doc-total-row">
+                  <span>Potongan Uang Muka</span>
+                  <span className="num">− {money(r.advancePayment)}</span>
+                </div>
+              )}
+              {r.retention > 0 && (
+                <div className="doc-total-row">
+                  <span>Potongan Retensi</span>
+                  <span className="num">− {money(r.retention)}</span>
+                </div>
+              )}
+              <div className="doc-total-row doc-total-due">
+                <span>Total Tagihan</span>
+                <strong className="num">{money(r.amountDue)}</strong>
+              </div>
+            </div>
+          </div>
+
+          <div className="doc-footer">
+            <div className="doc-bank-box">
+              <span className="doc-eyebrow">INFORMASI PEMBAYARAN</span>
+              <table className="doc-bank-table">
+                <tbody>
+                  <tr>
+                    <td>Bank</td>
+                    <td>{c.bankAccount.bankName || '—'}</td>
+                  </tr>
+                  <tr>
+                    <td>No. Rekening</td>
+                    <td className="doc-bank-num">{c.bankAccount.accountNumber || '—'}</td>
+                  </tr>
+                  <tr>
+                    <td>Atas Nama</td>
+                    <td>{c.bankAccount.accountHolder || c.name || '—'}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p className="doc-bank-note">
+                Harap cantumkan nomor invoice pada berita transfer pembayaran.
               </p>
-            </>
-          )}
+            </div>
+            <div className="doc-sign-block">
+              <p className="doc-sign-date">{longDate || 'Tanggal dokumen'}</p>
+              <p className="doc-sign-org">Hormat kami,</p>
+              <p className="doc-sign-company">{c.name || 'Nama Perusahaan'}</p>
+              <div className="doc-sign-space doc-sign-space-plain" />
+              <p className="doc-sign-name">{c.defaultSignatory.name || 'Penanda tangan'}</p>
+              <p className="doc-sign-role">{c.defaultSignatory.position || 'Direktur'}</p>
+            </div>
+          </div>
         </>
       )}
-      <div className="signature">
-        <div>
-          {!receipt && !detail && (
-            <>
-              {c.bankAccount.bankName} {c.bankAccount.accountNumber}
-              <p>{c.bankAccount.accountHolder}</p>
-            </>
-          )}
-        </div>
-        <div>
-          {c.defaultSignatory.position || 'Hormat kami,'}
-          <p className="mt-16 font-bold">{c.defaultSignatory.name || 'Penanda tangan'}</p>
-        </div>
-      </div>
     </article>
   )
 }
