@@ -64,12 +64,34 @@ const nav = [
   ['Bantuan', CircleHelp],
 ] as const
 const key = 'tagih-v1-'
+const toSafeInt = (raw: string | number) => Math.max(0, Math.round(Number(raw) || 0))
+function initialDemoMode(): boolean {
+  try {
+    const savedMode = localStorage.getItem(key + 'mode')
+    if (savedMode === 'personal') return false
+    if (savedMode === 'demo') return true
+    return !localStorage.getItem(key + 'false')
+  } catch {
+    return true
+  }
+}
 function read(demo: boolean): Workspace {
-  const stored = localStorage.getItem(key + demo)
-  return stored ? JSON.parse(stored) : demo ? demoSpace() : emptySpace()
+  try {
+    const stored = localStorage.getItem(key + demo)
+    if (!stored) return demo ? demoSpace() : emptySpace()
+    return validateWorkspaceImport(JSON.parse(stored))
+  } catch {
+    return demo ? demoSpace() : emptySpace()
+  }
 }
 const MAX_LOGO_BYTES = 500 * 1024
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024
 const ALLOWED_LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp']
+const ALLOWED_LOGO_URL_PREFIXES = [
+  'data:image/png;base64,',
+  'data:image/jpeg;base64,',
+  'data:image/webp;base64,',
+]
 
 function CompanySettingsForm({
   company,
@@ -95,6 +117,11 @@ function CompanySettingsForm({
   function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
+    if (file.size > MAX_IMPORT_BYTES) {
+      setImportError('Ukuran berkas cadangan maksimal 5 MB.')
+      e.target.value = ''
+      return
+    }
     const reader = new FileReader()
     reader.onload = () => {
       try {
@@ -128,7 +155,12 @@ function CompanySettingsForm({
     }
     const reader = new FileReader()
     reader.onload = () => {
-      setLogoDataUrl(String(reader.result || ''))
+      const dataUrl = String(reader.result || '')
+      if (!ALLOWED_LOGO_URL_PREFIXES.some((p) => dataUrl.startsWith(p))) {
+        setLogoError('Konten file logo tidak valid. Gunakan PNG, JPG, atau WebP.')
+        return
+      }
+      setLogoDataUrl(dataUrl)
       setLogoError('')
     }
     reader.onerror = () => {
@@ -319,7 +351,7 @@ function ProjectForm({
         const name = v('name')
         if (!name) return
         const rawValue = v('contractValue')
-        const contractValue = rawValue ? Math.max(0, Math.round(Number(rawValue))) : undefined
+        const contractValue = rawValue ? toSafeInt(rawValue) : undefined
         const next: Job = {
           id: job?.id ?? crypto.randomUUID(),
           name,
@@ -387,6 +419,7 @@ function ProjectForm({
             name="contractValue"
             type="number"
             min="0"
+            step="1"
             max={Number.MAX_SAFE_INTEGER}
             defaultValue={job?.contractValue ?? ''}
           />
@@ -420,8 +453,9 @@ function ProjectForm({
                       <input
                         type="number"
                         min="1"
+                        step="1"
                         value={p.headcount || ''}
-                        onChange={(e) => update({ headcount: +e.target.value })}
+                        onChange={(e) => update({ headcount: toSafeInt(e.target.value) })}
                       />
                     </label>
                     <label>
@@ -437,8 +471,9 @@ function ProjectForm({
                       <input
                         type="number"
                         min="0"
+                        step="1"
                         value={p.billingRate || ''}
-                        onChange={(e) => update({ billingRate: +e.target.value })}
+                        onChange={(e) => update({ billingRate: toSafeInt(e.target.value) })}
                       />
                     </label>
                     <button
@@ -499,8 +534,9 @@ function ProjectForm({
                       <input
                         type="number"
                         min="0"
+                        step="1"
                         value={item.unitPrice || ''}
-                        onChange={(e) => update({ unitPrice: +e.target.value })}
+                        onChange={(e) => update({ unitPrice: toSafeInt(e.target.value) })}
                       />
                     </label>
                     <button
@@ -563,8 +599,9 @@ function ProjectForm({
                       <input
                         type="number"
                         min="0"
+                        step="1"
                         value={item.unitPrice || ''}
-                        onChange={(e) => update({ unitPrice: +e.target.value })}
+                        onChange={(e) => update({ unitPrice: toSafeInt(e.target.value) })}
                       />
                     </label>
                     <button
@@ -603,16 +640,18 @@ function ProjectForm({
 }
 
 function App() {
-  const [demo, mode] = useState(
-    () =>
-      localStorage.getItem(key + 'mode') === 'demo' ||
-      (!localStorage.getItem(key + 'mode') && !!localStorage.getItem(key + 'true')),
-  )
+  const [demo, mode] = useState(initialDemoMode)
   const [space, setSpace] = useState(() => read(demo))
   const [page, go] = useState(-1)
   const [draft, start] = useState(() => fresh('Umum', space.bills))
   function editBill(b: Bill) {
     start(b)
+    navigate(-1)
+  }
+  function openNewInvoice() {
+    if (space.bills.some((x) => x.id === draft.id)) {
+      start(fresh('Umum', space.bills))
+    }
     navigate(-1)
   }
   const [menu, toggle] = useState(false)
@@ -744,7 +783,7 @@ function App() {
   const records = page === 2 ? space.customers : page === 3 ? space.jobs : space.catalog
   const selected = records[record]
   const brand = (
-    <button className="brand" aria-label="Tagih" onClick={() => navigate(-1)}>
+    <button className="brand" aria-label="Tagih" onClick={openNewInvoice}>
       <svg viewBox="0 0 40 40" width="37" height="37" fill="none">
         <rect x="1" y="1" width="38" height="38" rx="11" fill="#295EFF" />
         <path d="M10 11h22l-3.5 5H7z" fill="white" />
@@ -761,7 +800,7 @@ function App() {
         {brand}
         <nav>
           <h4>Menu utama</h4>
-          <button className={page === -1 ? 'current' : ''} onClick={() => navigate(-1)}>
+          <button className={page === -1 ? 'current' : ''} onClick={openNewInvoice}>
             <FilePlus2 size={19} />
             Buat Invoice
           </button>
@@ -908,7 +947,7 @@ function App() {
                   className="btn primary"
                   onClick={() => {
                     index(-1)
-                    if (page < 2) navigate(-1)
+                    if (page < 2) openNewInvoice()
                     else show('record')
                   }}
                 >
@@ -1077,7 +1116,11 @@ function App() {
             <button
               className="btn primary"
               onClick={() => {
-                localStorage.setItem(key + 'mode', demo ? 'personal' : 'demo')
+                try {
+                  localStorage.setItem(key + 'mode', demo ? 'personal' : 'demo')
+                } catch {
+                  // Abaikan bila browser memblokir penyimpanan lokal.
+                }
                 const next = read(!demo)
                 setSpace(next)
                 start(fresh('Umum', next.bills))
@@ -1148,7 +1191,7 @@ function App() {
                         description: name,
                         kind: v('kind') as 'Barang' | 'Jasa',
                         unit: v('unit'),
-                        unitPrice: +v('price'),
+                        unitPrice: toSafeInt(v('price')),
                       },
                       ...space.catalog.filter((c) => c.id !== id),
                     ],
@@ -1207,6 +1250,7 @@ function App() {
                         required
                         type="number"
                         min="0"
+                        step="1"
                         max={Number.MAX_SAFE_INTEGER}
                         defaultValue={space.catalog[record]?.unitPrice}
                       />

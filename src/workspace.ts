@@ -243,12 +243,37 @@ export function validateWorkspaceImport(raw: unknown): Workspace {
       fail('lokasi atau tanggal kontrak proyek harus berupa teks.')
     if (j.contractValue !== undefined && !isNonNegSafeInt(j.contractValue))
       fail('nilai kontrak proyek harus bilangan bulat tidak negatif.')
-    if (j.defaultPersonnel !== undefined && !Array.isArray(j.defaultPersonnel))
-      fail('item bawaan personel proyek harus berupa daftar.')
-    if (j.defaultNonPersonnel !== undefined && !Array.isArray(j.defaultNonPersonnel))
-      fail('item bawaan non-personel proyek harus berupa daftar.')
-    if (j.defaultWorkItems !== undefined && !Array.isArray(j.defaultWorkItems))
-      fail('item bawaan pekerjaan proyek harus berupa daftar.')
+    if (j.defaultPersonnel !== undefined) {
+      if (!Array.isArray(j.defaultPersonnel))
+        fail('item bawaan personel proyek harus berupa daftar.')
+      for (const rawP of j.defaultPersonnel as unknown[]) {
+        const p = asRecord(rawP, 'item bawaan personel proyek tidak sah.')
+        if (
+          typeof p.position !== 'string' ||
+          typeof p.name !== 'string' ||
+          typeof p.volumeOB !== 'string' ||
+          !isNonNegSafeInt(p.headcount) ||
+          !isNonNegSafeInt(p.billingRate)
+        )
+          fail('item bawaan personel proyek tidak sah.')
+      }
+    }
+    const checkUnitItems = (value: unknown, label: string) => {
+      if (value === undefined) return
+      if (!Array.isArray(value)) fail(`item bawaan ${label} proyek harus berupa daftar.`)
+      for (const rawItem of value as unknown[]) {
+        const it = asRecord(rawItem, `item bawaan ${label} proyek tidak sah.`)
+        if (
+          typeof it.description !== 'string' ||
+          typeof it.unit !== 'string' ||
+          typeof it.volume !== 'string' ||
+          !isNonNegSafeInt(it.unitPrice)
+        )
+          fail(`item bawaan ${label} proyek tidak sah.`)
+      }
+    }
+    checkUnitItems(j.defaultNonPersonnel, 'non-personel')
+    checkUnitItems(j.defaultWorkItems, 'pekerjaan')
   }
 
   const validStatuses = ['Draft', 'Terkirim', 'Lunas']

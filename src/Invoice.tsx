@@ -29,6 +29,8 @@ import { calculateBilling } from './utils/billing'
 import { terbilang } from './utils/terbilang'
 import type { BillingResult, InvoiceStatus, UnitPriceItem } from './types/invoice'
 
+const toInt = (raw: string) => Math.max(0, Math.round(Number(raw) || 0))
+
 export function Modal({
   children,
   title,
@@ -447,9 +449,10 @@ export function Editor({
                         <input
                           type="number"
                           min="1"
+                          step="1"
                           required
                           value={p.headcount || ''}
-                          onChange={(e) => update({ headcount: +e.target.value })}
+                          onChange={(e) => update({ headcount: toInt(e.target.value) })}
                         />
                       </label>
                       <label>
@@ -466,9 +469,10 @@ export function Editor({
                         <input
                           type="number"
                           min="0"
+                          step="1"
                           required
                           value={p.billingRate || ''}
-                          onChange={(e) => update({ billingRate: +e.target.value })}
+                          onChange={(e) => update({ billingRate: toInt(e.target.value) })}
                         />
                       </label>
                       <button
@@ -569,9 +573,10 @@ export function Editor({
                     <input
                       type="number"
                       min="0"
+                      step="1"
                       required
                       value={item.unitPrice || ''}
-                      onChange={(e) => update({ unitPrice: +e.target.value })}
+                      onChange={(e) => update({ unitPrice: toInt(e.target.value) })}
                     />
                   </label>
                   <button
@@ -614,9 +619,10 @@ export function Editor({
                   <input
                     type="number"
                     min="0"
+                    step="1"
                     placeholder="0"
                     value={b.advancePayment || ''}
-                    onChange={(e) => patch({ advancePayment: +e.target.value })}
+                    onChange={(e) => patch({ advancePayment: toInt(e.target.value) })}
                   />
                 </label>
                 {general ? (
@@ -625,9 +631,10 @@ export function Editor({
                     <input
                       type="number"
                       min="0"
+                      step="1"
                       placeholder="0"
                       value={b.discount || ''}
-                      onChange={(e) => patch({ discount: +e.target.value })}
+                      onChange={(e) => patch({ discount: toInt(e.target.value) })}
                     />
                   </label>
                 ) : (
@@ -636,9 +643,10 @@ export function Editor({
                     <input
                       type="number"
                       min="0"
+                      step="1"
                       placeholder="0"
                       value={b.retention || ''}
-                      onChange={(e) => patch({ retention: +e.target.value })}
+                      onChange={(e) => patch({ retention: toInt(e.target.value) })}
                     />
                   </label>
                 )}

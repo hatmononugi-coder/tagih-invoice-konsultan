@@ -323,7 +323,11 @@ export function InvoiceTable({
                 </td>
                 <td>
                   <span className="client">
-                    <span className={'avatar shade' + (row.customer.charCodeAt(3) % 5)}>
+                    <span
+                      className={
+                        'avatar shade' + (((row.customer.charCodeAt(0) || 0) + row.customer.length) % 5)
+                      }
+                    >
                       {initials(row.customer)}
                     </span>
                     {row.customer}

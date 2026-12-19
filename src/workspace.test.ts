@@ -80,4 +80,36 @@ describe('validateWorkspaceImport', () => {
     ]
     expect(() => validateWorkspaceImport(space)).toThrow(/Diskon/i)
   })
+
+  it('menolak item bawaan proyek yang tidak valid', () => {
+    const badPersonnel = emptySpace()
+    badPersonnel.jobs = [
+      {
+        id: 'j1',
+        name: 'Supervisi',
+        customer: 'PT Uji',
+        contract: '01/SPK',
+        template: 'Konsultan Pengawas',
+        defaultPersonnel: [
+          { position: 'Lead', name: 'Andi', headcount: 1, volumeOB: '1', billingRate: 100.5 },
+        ],
+      },
+    ]
+    expect(() => validateWorkspaceImport(badPersonnel)).toThrow(/personel/i)
+
+    const badWork = emptySpace()
+    badWork.jobs = [
+      {
+        id: 'j2',
+        name: 'Gedung',
+        customer: 'PT Uji',
+        contract: '02/SPK',
+        template: 'Konstruksi',
+        defaultWorkItems: [
+          { description: 'Cat', unit: 'm²', volume: '2', unitPrice: -5000 },
+        ],
+      },
+    ]
+    expect(() => validateWorkspaceImport(badWork)).toThrow(/pekerjaan/i)
+  })
 })
