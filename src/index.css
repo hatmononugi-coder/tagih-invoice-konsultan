@@ -740,7 +740,7 @@ body:has(dialog[open]) {
 dialog.wide {
   width: 890px;
 }
-dialog header,
+.dialog-inner > header,
 dialog footer,
 .preview-actions {
   display: flex;
@@ -753,7 +753,7 @@ dialog footer,
   border-bottom: 1px solid var(--edge);
   top: 0;
 }
-dialog header {
+.dialog-inner > header {
   justify-content: space-between;
 }
 dialog footer {
@@ -2121,7 +2121,7 @@ label.check {
     overflow: visible;
     background: white;
   }
-  body:has(dialog[open]) :is(aside, .main, .toast, .backdrop, dialog header, .preview-actions),
+  body:has(dialog[open]) :is(aside, .main, .toast, .backdrop, .dialog-inner > header, .preview-actions),
   button,
   nav {
     display: none !important;
